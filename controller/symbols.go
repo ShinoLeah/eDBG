@@ -181,8 +181,8 @@ func (this *Process) GetSymbol(address uint64) string {
 
 	displayOffset := addressInfo.Offset
 
-	if addressInfo.LibInfo.RealFilePath != "" && config.SHOW_VERTUAL {
-		convertedOffset, convErr := utils.ConvertFileOffsetToVirtualOffset(addressInfo.LibInfo.RealFilePath, addressInfo.Offset)
+	if addressInfo.LibInfo.LibPath != "" && config.SHOW_VERTUAL {
+		convertedOffset, convErr := utils.ConvertFileOffsetToVirtualOffset(addressInfo.LibInfo.LibPath, addressInfo.Offset)
 
 		if convErr == nil {
 			displayOffset = convertedOffset
