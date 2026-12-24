@@ -132,9 +132,9 @@ func (this *ProcMaps) ParseAbsoluteAddress(process *Process, address uint64) (*A
 
 							DoneLib = append(DoneLib, &CachedLibInfo{
 								LibInfo:    lib,
-								BaseAddr:   seg.baseAddr + uint64(offset) - seg.off,
-								EndAddr:    seg.baseAddr + uint64(offset) + f.UncompressedSize64 - seg.off,
-								Offset:     0,
+								BaseAddr:   seg.baseAddr,
+								EndAddr:    seg.endAddr,
+								Offset:     seg.off - uint64(offset),
 								Permission: seg.permission,
 							})
 
