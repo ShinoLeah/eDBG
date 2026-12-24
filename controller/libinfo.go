@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"fmt"
 	"archive/zip"
+	"hash/crc32"
 	"io"
 	"golang.org/x/exp/slices"
 )
@@ -103,22 +104,10 @@ func (this *LibraryInfo) LocateLibrary() error {
 				for _, search_path := range lib_search_paths {
 					check_path := search_path + "/" + this.LibName
 					if f.Name == check_path {
-						srcFile, err := f.Open()
-						if err != nil {
+						this.RealFilePath = apk_path
+						if this.LibPath, err = this.Process.extractLibrary(f, this.LibName); err != nil {
 							return err
 						}
-
-						this.RealFilePath = apk_path
-						this.LibPath = filepath.Join(this.Process.ExecPath, this.LibName)
-						dstFile, err := os.OpenFile(this.LibPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
-						if err != nil {
-							panic(err)
-						}
-						if _, err := io.Copy(dstFile, srcFile); err != nil {
-							panic(err)
-						}
-						dstFile.Close()
-						srcFile.Close()
 						offset, err := f.DataOffset()
 						if err != nil {
 							return err
@@ -139,4 +128,32 @@ func (this *LibraryInfo) LocateLibrary() error {
     this.LibPath = full_paths[0]
 	this.RealFilePath = this.LibPath
 	return nil
+}
+
+// extractLibrary copies a library out of an APK, so that it can be parsed, and returns
+// the path of the copy. The directory is eDBG's own: next to the executable, a file of
+// the same name could belong to someone else. A copy from another version of the app is
+// replaced.
+func (this *Process) extractLibrary(f *zip.File, name string) (string, error) {
+	path := filepath.Join(this.ExecPath, "edbg-libs", this.PackageName, name)
+	if data, err := os.ReadFile(path); err == nil && crc32.ChecksumIEEE(data) == f.CRC32 {
+		return path, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return "", err
+	}
+	src, err := f.Open()
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(dst, src)
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	return path, err
 }

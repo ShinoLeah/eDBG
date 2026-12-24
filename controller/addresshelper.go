@@ -4,9 +4,6 @@ import (
 	// "fmt"
 	"archive/zip"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -112,22 +109,9 @@ func (this *ProcMaps) ParseAbsoluteAddress(process *Process, address uint64) (*A
 						if uint64(offset) <= off && off < uint64(offset)+f.UncompressedSize64 {
 							parts := strings.Split(f.Name, "/")
 							lib.LibName = parts[len(parts)-1]
-							lib.LibPath = filepath.Join(process.ExecPath, lib.LibName)
 							lib.NonElfOffset = uint64(offset)
-							if _, err := os.Stat(lib.LibPath); err != nil {
-								srcFile, err := f.Open()
-								if err != nil {
-									return &Address{}, err
-								}
-								dstFile, err := os.OpenFile(lib.LibPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
-								if err != nil {
-									panic(err)
-								}
-								if _, err := io.Copy(dstFile, srcFile); err != nil {
-									panic(err)
-								}
-								dstFile.Close()
-								srcFile.Close()
+							if lib.LibPath, err = process.extractLibrary(f, lib.LibName); err != nil {
+								return &Address{}, err
 							}
 
 							DoneLib = append(DoneLib, &CachedLibInfo{
