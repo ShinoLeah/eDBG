@@ -25,7 +25,24 @@ type CachedLibInfo struct {
 	Permission string
 }
 
-var DoneLib []*CachedLibInfo
+// addressCache holds what is known about addresses in one process. Another process,
+// such as the same app after a restart, has its libraries elsewhere.
+type addressCache struct {
+	libs    []*CachedLibInfo
+	symbols map[uint64]string
+}
+
+// SetWorkPid selects the process being debugged, and its cached addresses.
+func (this *Process) SetWorkPid(pid uint32) {
+	this.WorkPid = pid
+	cache, ok := this.caches[pid]
+	if !ok {
+		cache = &addressCache{symbols: make(map[uint64]string)}
+		this.caches[pid] = cache
+	}
+	this.addresses = cache
+	this.Symbols = cache.symbols
+}
 
 func NewAddress(libInfo *LibraryInfo, offset uint64) *Address {
 	return &Address{
@@ -48,7 +65,7 @@ func Equals(a *Address, b *Address) bool {
 }
 
 func (this *Process) ParseAddress(address uint64) (*Address, error) {
-	for _, lib := range DoneLib {
+	for _, lib := range this.addresses.libs {
 		if lib.BaseAddr <= address && address < lib.EndAddr {
 			return &Address{
 				Absolute:   address,
@@ -62,7 +79,7 @@ func (this *Process) ParseAddress(address uint64) (*Address, error) {
 }
 
 func (this *Process) ParseIdaAddress(address uint64) (*Address, error) {
-	for _, lib := range DoneLib {
+	for _, lib := range this.addresses.libs {
 		if lib.BaseAddr <= address && address < lib.EndAddr {
 			return &Address{
 				Absolute:   address,
@@ -130,7 +147,7 @@ func (this *ProcMaps) ParseAbsoluteAddress(process *Process, address uint64) (*A
 								srcFile.Close()
 							}
 
-							DoneLib = append(DoneLib, &CachedLibInfo{
+							process.addresses.libs = append(process.addresses.libs, &CachedLibInfo{
 								LibInfo:    lib,
 								BaseAddr:   seg.baseAddr + uint64(offset) - seg.off,
 								EndAddr:    seg.baseAddr + uint64(offset) + f.UncompressedSize64 - seg.off,
@@ -162,7 +179,7 @@ func (this *ProcMaps) ParseAbsoluteAddress(process *Process, address uint64) (*A
 				if err != nil {
 					return &Address{}, err
 				}
-				DoneLib = append(DoneLib, &CachedLibInfo{
+				process.addresses.libs = append(process.addresses.libs, &CachedLibInfo{
 					LibInfo:    res.LibInfo,
 					BaseAddr:   seg.baseAddr,
 					EndAddr:    seg.endAddr,
@@ -211,7 +228,7 @@ func (this *Process) GetAbsoluteAddress(address *Address) (uint64, error) {
 		return address.Absolute, nil
 	}
 	libInfo := address.LibInfo
-	for _, lib := range DoneLib {
+	for _, lib := range this.addresses.libs {
 		if lib.LibInfo.LibName == libInfo.LibName && lib.BaseAddr+address.Offset < lib.EndAddr {
 			return lib.BaseAddr + address.Offset, nil
 		}

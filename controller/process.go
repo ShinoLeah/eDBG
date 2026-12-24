@@ -26,7 +26,9 @@ type Process struct {
 	Threads map[uint32][]*Thread
 	MapsUpToDate map[uint32]bool
 	ThreadsUpToDate map[uint32]bool
-	Symbols map[uint64]string
+	Symbols map[uint64]string // of the current process, see SetWorkPid
+	caches map[uint32]*addressCache
+	addresses *addressCache
 }
 
 func CreateProcess(packageName string) (*Process, error) {
@@ -35,10 +37,10 @@ func CreateProcess(packageName string) (*Process, error) {
 	process.MapsUpToDate = make(map[uint32]bool)
 	process.ThreadsUpToDate = make(map[uint32]bool)
 	process.Threads = make(map[uint32][]*Thread)
-	process.Symbols = make(map[uint64]string)
+	process.caches = make(map[uint32]*addressCache)
 	process.PackageName = packageName
 	process.Context = &ProcessContext{}
-	process.WorkPid = 0
+	process.SetWorkPid(0)
 	err := process.GetExecPath()
 	if err != nil {
 		return &Process{}, err

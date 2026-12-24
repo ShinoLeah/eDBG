@@ -140,7 +140,7 @@ func (this *EventListener) WorkEvent(data []byte) {
 
 	for _, ablepid := range process.PidList {
 		if this.pid == ablepid {
-			process.WorkPid = this.pid
+			process.SetWorkPid(this.pid)
 			process.StoppedPID(this.pid)
 			if this.client.BrkManager.TempBreakTid != 0 {
 				// 临时断点判断线程 ID
