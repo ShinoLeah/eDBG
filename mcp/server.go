@@ -596,7 +596,7 @@ func (this *Server) callTool(ctx context.Context, name string, args map[string]i
 		if err != nil {
 			return this.wrapToolError(name, "invalid_arguments", err.Error(), nil, nil), err
 		}
-		absolute, addrErr := this.client.ParseUserAddressToAbsolute(address)
+		absolute, addrErr := this.client.ParseUserAddressToAbsolute(address, true)
 		if addrErr != nil {
 			return this.wrapToolError(name, "invalid_arguments", addrErr.Error(), nil, nil), addrErr
 		}
@@ -1828,7 +1828,7 @@ func effectiveWaitTimeout(args map[string]interface{}) time.Duration {
 }
 
 func (this *Server) parseRuntimeAddress(arg string) (uint64, error) {
-	address, err := this.client.ParseUserAddressToAbsolute(arg)
+	address, err := this.client.ParseUserAddressToAbsolute(arg, true)
 	if err == nil {
 		return address, nil
 	}

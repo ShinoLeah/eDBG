@@ -295,7 +295,7 @@ func (this *Client) HandleSet(args []string) {
 		fmt.Println("Usage: set <address> <name>")
 		return
 	}
-	address, err := this.ParseUserAddressToAbsolute(args[0])
+	address, err := this.ParseUserAddressToAbsolute(args[0], false)
 	if err != nil {
 		fmt.Printf("Failed to parse address: %v\n", err)
 		return
@@ -717,7 +717,15 @@ func (this *Client) HandleUndisplay(args []string) {
 	this.Config.Display[id].Enable = false
 }
 
-func (this *Client) ParseUserAddressToAbsolute(arg string) (uint64, error) {
+// ParseUserAddressToAbsolute reads offsets as file offsets, or as virtual offsets when
+// virtual is set.
+func (this *Client) ParseUserAddressToAbsolute(arg string, virtual bool) (uint64, error) {
+	resolve := func(lib *controller.LibraryInfo, offset uint64) (uint64, error) {
+		if virtual {
+			return this.Process.ResolveVirtualOffset(lib, offset)
+		}
+		return this.Process.GetAbsoluteAddress(controller.NewAddress(lib, offset))
+	}
 	offset, err := utils.GetExprValue(arg, this.Process.Context)
 	if err != nil {
 		if strings.Contains(arg, "+") {
@@ -735,8 +743,7 @@ func (this *Client) ParseUserAddressToAbsolute(arg string) (uint64, error) {
 				if err != nil {
 					return 0, err
 				}
-				address := controller.NewAddress(libInfo, offset)
-				return this.Process.GetAbsoluteAddress(address)
+				return resolve(libInfo, offset)
 			}
 		}
 		return 0, err
@@ -744,9 +751,7 @@ func (this *Client) ParseUserAddressToAbsolute(arg string) (uint64, error) {
 	if offset > 0x5000000000 {
 		return offset, nil
 	}
-	address := controller.NewAddress(this.Library, offset)
-	return this.Process.GetAbsoluteAddress(address)
-
+	return resolve(this.Library, offset)
 }
 
 func (this *Client) ParseUserAddress(arg string) (*controller.Address, error) {

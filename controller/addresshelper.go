@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"eDBG/utils"
 	// "fmt"
 	"archive/zip"
 	"fmt"
@@ -176,53 +177,42 @@ func (this *ProcMaps) ParseAbsoluteAddress(process *Process, address uint64) (*A
 	return &Address{LibInfo: &LibraryInfo{LibName: "UNNAMED"}}, nil
 }
 
-func (this *ProcMaps) GetAbsoluteAddressNew(address *Address) (uint64, error) {
-	libInfo := address.LibInfo
-	for _, seg := range this.segments {
-		if seg.libName == libInfo.LibName && seg.baseAddr+address.Offset < seg.endAddr {
-			return seg.baseAddr, nil
-		}
-		if strings.HasSuffix(seg.libName, ".apk") {
-			apk_path := seg.libPath
-			zf, err := zip.OpenReader(apk_path)
-			if err != nil {
-				continue
-			}
-			for _, f := range zf.File {
-				if strings.HasPrefix(f.Name, "lib/arm64-v8a") {
-					parts := strings.Split(f.Name, "/")
-					libName := parts[len(parts)-1]
-					if libInfo.LibName == libName && address.Offset < f.UncompressedSize64 {
-						offset, err := f.DataOffset()
-						if err != nil {
-							return 0, fmt.Errorf("Cannot get library offset: %v.", err)
-						}
-						return seg.baseAddr + uint64(offset) - seg.off, nil
-					}
-				}
-			}
-		}
-	}
-	return 0, fmt.Errorf("Cannot find address %s+%x", libInfo.LibName, address.Offset)
-}
-
+// GetAbsoluteAddress resolves an address given by its file offset.
 func (this *Process) GetAbsoluteAddress(address *Address) (uint64, error) {
 	if address.Absolute != 0 {
 		return address.Absolute, nil
 	}
-	libInfo := address.LibInfo
-	for _, lib := range DoneLib {
-		if lib.LibInfo.LibName == libInfo.LibName && lib.BaseAddr+address.Offset < lib.EndAddr {
-			return lib.BaseAddr + address.Offset, nil
-		}
+	virtual, err := utils.ConvertFileOffsetToVirtualOffset(address.LibInfo.LibPath, address.Offset)
+	if err != nil {
+		return 0, err
+	}
+	address.Absolute, err = this.ResolveVirtualOffset(address.LibInfo, virtual)
+	return address.Absolute, err
+}
+
+// ResolveVirtualOffset returns where a virtual offset of a loaded library is in memory.
+// Unlike a file offset, it belongs to one place only: neighbouring segments can map the
+// same page of the file.
+func (this *Process) ResolveVirtualOffset(lib *LibraryInfo, offset uint64) (uint64, error) {
+	if _, err := utils.ConvertVirtualOffsetToFileOffset(lib.LibPath, offset); err != nil {
+		return 0, err
+	}
+	first, err := utils.FirstLoadAddress(lib.LibPath)
+	if err != nil {
+		return 0, err
 	}
 	maps, err := this.GetCurrentMaps()
 	if err != nil {
-		return 0, fmt.Errorf("Cannot get current maps")
+		return 0, err
 	}
-	address.Absolute, err = maps.GetAbsoluteAddressNew(address)
-	if err != nil {
-		address.Absolute = 0
+	// The maps are sorted, so the first match is the start of the library.
+	for _, seg := range maps.segments {
+		if seg.off != lib.NonElfOffset {
+			continue
+		}
+		if seg.libPath == lib.RealFilePath || (lib.NonElfOffset == 0 && seg.libName == lib.LibName) {
+			return seg.baseAddr - first + offset, nil
+		}
 	}
-	return address.Absolute, err
+	return 0, fmt.Errorf("Cannot find address %s+%x", lib.LibName, offset)
 }
