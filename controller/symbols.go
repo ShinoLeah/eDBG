@@ -3,7 +3,6 @@ package controller
 import (
 	"debug/elf"
 	"eDBG/config"
-	"eDBG/utils"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -14,7 +13,7 @@ import (
 
 // var DoneSymbol []*CachedLibInfo
 
-func (this *Process) ExportSymbols(libbase uint64, libpath string, liboffset uint64) error {
+func (this *Process) ExportSymbols(bias uint64, libpath string, liboffset uint64) error {
 	// 判断文件是否为APK
 	ext := strings.ToLower(filepath.Ext(libpath))
 	isAPK := ext == ".apk"
@@ -51,13 +50,11 @@ func (this *Process) ExportSymbols(libbase uint64, libpath string, liboffset uin
 	if err == nil {
 		// 遍历所有符号并计算偏移
 		for _, sym := range symbols {
-			offset, err := findSymbolOffset(f, sym)
-			if err != nil {
-				// fmt.Printf("Cannot get symbol %s offset: %v\n", sym.Name, err)
+			// The value is not an address for imported and thread-local symbols.
+			if sym.Section == elf.SHN_UNDEF || elf.ST_TYPE(sym.Info) == elf.STT_TLS {
 				continue
 			}
-			this.Symbols[libbase+offset] = sym.Name
-			// fmt.Printf("%s\t0x%x\n", sym.Name, offset)
+			this.Symbols[bias+sym.Value] = sym.Name
 		}
 	}
 
@@ -78,6 +75,12 @@ func (this *Process) ExportSymbols(libbase uint64, libpath string, liboffset uin
 		return nil
 	}
 	// fmt.Println("strtabs: ", strdata)
+	// .got.plt has three reserved slots. Entries of .plt after the 32-byte header are 16
+	// bytes, or 24 with branch protection.
+	pltSize := uint64(16)
+	if slots := gotplt.Size / 8; slots > 3 && plt.Size > 32 && (plt.Size-32)/(slots-3) >= 24 {
+		pltSize = 24
+	}
 	// 解析所有.rela节的重定位项
 	for _, section := range f.Sections {
 		if section.Type != elf.SHT_RELA {
@@ -133,27 +136,47 @@ func (this *Process) ExportSymbols(libbase uint64, libpath string, liboffset uin
 			// GOT偏移公式: (offset - gotplt.Addr) / 8 - 3
 			pltIndex := (offset-gotplt.Addr)/8 - 3
 
-			pltAddr := plt.Addr + 32 + pltIndex*16 // PLT[0]占16字节
+			pltAddr := plt.Addr + 32 + pltIndex*pltSize
 
-			this.Symbols[libbase+pltAddr] = name
-			// fmt.Printf("%x: +%x %s\n", libbase+pltAddr, pltIndex, name)
+			this.Symbols[bias+pltAddr] = name
 		}
 	}
 
 	return nil
 }
 
-func findSymbolOffset(f *elf.File, sym elf.Symbol) (uint64, error) {
+// loadBias returns the difference between addresses in a loaded library and its virtual
+// offsets. The library can be loaded more than once, so address selects the copy.
+func (this *Process) loadBias(address uint64, lib *LibraryInfo) (uint64, error) {
+	f, err := elf.Open(lib.LibPath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var first, end uint64
 	for _, prog := range f.Progs {
-		if prog.Type == elf.PT_LOAD {
-			start := prog.Vaddr
-			end := start + prog.Filesz
-			if sym.Value >= start && sym.Value < end {
-				return sym.Value - start + prog.Off, nil
-			}
+		if prog.Type != elf.PT_LOAD {
+			continue
+		}
+		if end == 0 {
+			first = prog.Vaddr - prog.Off
+		}
+		end = prog.Vaddr + prog.Memsz
+	}
+	maps, err := this.GetCurrentMaps()
+	if err != nil {
+		return 0, err
+	}
+	for _, seg := range maps.segments {
+		if seg.off != lib.NonElfOffset || seg.libPath != lib.RealFilePath {
+			continue
+		}
+		bias := seg.baseAddr - first
+		if seg.baseAddr <= address && address-bias < end {
+			return bias, nil
 		}
 	}
-	return sym.Value, nil
+	return 0, fmt.Errorf("Cannot find the start of %s", lib.LibName)
 }
 
 func (this *Process) GetSymbol(address uint64) string {
@@ -170,8 +193,9 @@ func (this *Process) GetSymbol(address uint64) string {
 		return ""
 	}
 
-	if !addressInfo.LibInfo.SymbolExtracted {
-		_ = this.ExportSymbols(address-addressInfo.Offset, addressInfo.LibInfo.RealFilePath, addressInfo.LibInfo.NonElfOffset)
+	bias, biasErr := this.loadBias(address, addressInfo.LibInfo)
+	if biasErr == nil && !addressInfo.LibInfo.SymbolExtracted {
+		_ = this.ExportSymbols(bias, addressInfo.LibInfo.RealFilePath, addressInfo.LibInfo.NonElfOffset)
 		addressInfo.LibInfo.SymbolExtracted = true
 
 		if sym, ok := this.Symbols[address]; ok {
@@ -181,12 +205,8 @@ func (this *Process) GetSymbol(address uint64) string {
 
 	displayOffset := addressInfo.Offset
 
-	if addressInfo.LibInfo.RealFilePath != "" && config.SHOW_VERTUAL {
-		convertedOffset, convErr := utils.ConvertFileOffsetToVirtualOffset(addressInfo.LibInfo.RealFilePath, addressInfo.Offset)
-
-		if convErr == nil {
-			displayOffset = convertedOffset
-		}
+	if biasErr == nil && config.SHOW_VERTUAL {
+		displayOffset = address - bias
 	}
 
 	return fmt.Sprintf("%s<%s+0x%x>%s", config.GREEN, addressInfo.LibInfo.LibName, displayOffset, config.NC)
