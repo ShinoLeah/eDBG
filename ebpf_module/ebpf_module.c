@@ -39,7 +39,9 @@ static __always_inline u32 do_probe(struct pt_regs* ctx, u32 point_key) {
     bpf_probe_read_kernel(&data->pc, sizeof(data->pc), &ctx->pc);
     bpf_probe_read_kernel(&data->pstate, sizeof(data->pstate), &ctx->pstate);
     bpf_perf_event_output(ctx, &events, BPF_F_CURRENT_CPU, data, sizeof(struct data_t));
-    bpf_send_signal(19);
+    // Signal this thread, not the process: another thread could take a process-wide
+    // signal first, and this one would run on past the breakpoint until it stops.
+    bpf_send_signal_thread(19);
     return 0;   
 }
 
