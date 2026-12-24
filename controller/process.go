@@ -61,22 +61,31 @@ func (this *Process) GetExecPath() error {
 
 func (this *Process) UpdatePidList() {
 	this.PidList = []uint32{}
-    content, err := utils.RunCommand("sh", "-c", "ps -ef -o name,pid,ppid | grep ^"+this.PackageName)
-    if err != nil {
-        return
-    }
-    lines := strings.Split(content, "\n")
-    for _, line := range lines {
-        parts := strings.Fields(line)
-        value, err := strconv.ParseUint(parts[1], 10, 32)
-        if err != nil {
-            panic(err)
-        }
-        this.PidList = append(this.PidList, uint32(value))
-    }
-    return
+	content, err := utils.RunCommand("ps", "-ef", "-o", "name,pid,ppid")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(content, "\n") {
+		parts := strings.Fields(line)
+		if len(parts) < 2 || !this.ownsProcess(parts[0]) {
+			continue
+		}
+		value, err := strconv.ParseUint(parts[1], 10, 32)
+		if err != nil {
+			continue
+		}
+		this.PidList = append(this.PidList, uint32(value))
+	}
 }
 
+// ownsProcess tells the app's own processes, <package> and <package>:<suffix>, from
+// those of another app whose name only starts the same way.
+func (this *Process) ownsProcess(name string) bool {
+	if config.DisablePackageCheck {
+		return strings.HasPrefix(name, this.PackageName) // may not be an app at all
+	}
+	return name == this.PackageName || strings.HasPrefix(name, this.PackageName+":")
+}
 
 func (this *Process) checkPackageName() error {
 	if config.DisablePackageCheck {
